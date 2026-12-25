@@ -1,10 +1,11 @@
 <?php
 
+require_once __DIR__ . '/LiveStore.php';
+
 class Storage {
     // Chemins relatifs depuis src/Services/ vers config/
     private static $configPath = __DIR__ . '/../../config/settings.json';
     private static $campaignsPath = __DIR__ . '/../../config/campaigns/';
-    private static $checkinsPath = __DIR__ . '/../../config/checkins/';
     private static $mailingPath = __DIR__ . '/../../config/mailing/';
     private static $attachmentsPath = __DIR__ . '/../../config/mailing/attachments/';
 
@@ -61,8 +62,7 @@ class Storage {
     public static function deleteCampaign($slug) {
         $filename = self::$campaignsPath . basename($slug) . '.json';
         if (file_exists($filename)) {
-            $checkinFile = self::$checkinsPath . basename($slug) . '.json';
-            if (file_exists($checkinFile)) unlink($checkinFile);
+            LiveStore::deleteCheckins($slug);
             $mailingFile = self::$mailingPath . basename($slug) . '.json';
             if (file_exists($mailingFile)) unlink($mailingFile);
 
@@ -78,43 +78,13 @@ class Storage {
         return false;
     }
 
-    /**
-     * Applique des pointages {id: 1 = présent, 0 = retiré} à la liste enregistrée et renvoie
-     * la liste à jour. Lecture et écriture sous le même verrou : deux téléphones qui
-     * pointent au même moment ne s'effacent pas.
-     */
+    /** Applique des pointages {id: 1 = présent, 0 = retiré} et renvoie la liste à jour. */
     public static function applyCheckins($slug, array $changes) {
-        if (!is_dir(self::$checkinsPath)) mkdir(self::$checkinsPath, 0755, true);
-        $fp = fopen(self::$checkinsPath . basename($slug) . '.json', 'c+');
-        if (!$fp || !flock($fp, LOCK_EX)) throw new RuntimeException('Pointages non enregistrables.');
-
-        $checkins = json_decode((string)stream_get_contents($fp), true) ?: [];
-        foreach ($changes as $id => $present) {
-            if ($present) $checkins[$id] = 1;
-            else unset($checkins[$id]);
-        }
-        ftruncate($fp, 0);
-        rewind($fp);
-        fwrite($fp, json_encode($checkins, JSON_PRETTY_PRINT | JSON_FORCE_OBJECT));
-        fflush($fp);
-        flock($fp, LOCK_UN);
-        fclose($fp);
-        return $checkins;
+        return LiveStore::applyCheckins($slug, $changes);
     }
 
     public static function getCheckins($slug) {
-        $filename = self::$checkinsPath . basename($slug) . '.json';
-        if (!file_exists($filename)) return array();
-
-        $fp = fopen($filename, "r");
-        $content = "";
-        if (flock($fp, LOCK_SH)) {
-            $content = stream_get_contents($fp);
-            flock($fp, LOCK_UN);
-        }
-        fclose($fp);
-
-        return $content ? json_decode($content, true) : array();
+        return LiveStore::getCheckins($slug);
     }
 
     public static function saveMailingHistory($slug, $history) {
@@ -202,18 +172,14 @@ class Storage {
 
     /** Slugs ayant des données de pointage ou d'historique d'envoi. */
     public static function listSlugsWithPersonalData() {
-        $slugs = [];
-        foreach ([self::$checkinsPath, self::$mailingPath] as $dir) {
-            foreach (glob($dir . '*.json') ?: [] as $f) $slugs[] = basename($f, '.json');
-        }
+        $slugs = LiveStore::checkinSlugs();
+        foreach (glob(self::$mailingPath . '*.json') ?: [] as $f) $slugs[] = basename($f, '.json');
         return array_values(array_unique($slugs));
     }
 
     /** Dernière activité connue (timestamp) sur les pointages et l'historique d'envoi d'une campagne. */
     public static function lastPersonalDataActivity($slug) {
-        $last = 0;
-        $checkins = self::$checkinsPath . basename($slug) . '.json';
-        if (is_file($checkins)) $last = max($last, filemtime($checkins));
+        $last = LiveStore::lastCheckinActivity($slug);
         foreach (self::getMailingHistory($slug) as $h) {
             if (!empty($h['sent_at'])) $last = max($last, (int)strtotime($h['sent_at']));
             foreach ($h['attempts'] ?? [] as $a) {
@@ -223,13 +189,11 @@ class Storage {
         return $last;
     }
 
-    /** Supprime les pointages et l'historique d'envoi d'une campagne. Renvoie le nombre de fichiers supprimés. */
+    /** Supprime les pointages et l'historique d'envoi d'une campagne. Renvoie le nombre d'éléments supprimés (0 à 2). */
     public static function deletePersonalData($slug) {
-        $deleted = 0;
-        foreach ([self::$checkinsPath, self::$mailingPath] as $dir) {
-            $f = $dir . basename($slug) . '.json';
-            if (is_file($f) && unlink($f)) $deleted++;
-        }
+        $deleted = LiveStore::deleteCheckins($slug) ? 1 : 0;
+        $f = self::$mailingPath . basename($slug) . '.json';
+        if (is_file($f) && unlink($f)) $deleted++;
         return $deleted;
     }
 

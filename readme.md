@@ -120,7 +120,8 @@ HelloBoard/
 
 - `config/settings.json`: credentials et reglages globaux.
 - `config/campaigns/*.json`: configuration metier par board.
-- `config/checkins/*.json`: etat des check-ins.
+- `config/live.db`: pointages et essais de connexion. SQLite, car le verrou de fichier ne protege pas les ecritures simultanees sur OVH.
+- `config/checkins/*.json`: anciens pointages, repris automatiquement dans `live.db` puis gardes comme copie jusqu'a la purge.
 - `config/mailing/*.json`: historique d'envois/lectures.
 - `config/satisfaction.db`: questionnaires/reponses/statistiques.
 
@@ -192,7 +193,7 @@ Sans mot de passe, l'administration reste fermee. Pour le definir (premiere inst
 
 A la premiere visite, HelloBoard remplace cette ligne par une empreinte (`adminPasswordHash`) : le mot de passe n'est plus lisible dans le fichier. Il se change ensuite dans Reglages, ce qui deconnecte les autres appareils.
 
-Au-dela de 10 essais rates en 15 minutes depuis une meme adresse, la connexion est bloquee jusqu'a la fin des 15 minutes. Pour debloquer tout de suite : supprimer `config/login_attempts.json`.
+Au-dela de 10 essais rates en 15 minutes depuis une meme adresse, la connexion est bloquee jusqu'a la fin des 15 minutes. Pour debloquer tout de suite : redefinir `adminPassword` dans `config/settings.json`, comme ci-dessus.
 
 Configuration par campagne:
 
@@ -218,7 +219,7 @@ Configuration par campagne:
 - Regenerer les `shareToken` si un lien public fuite.
 - Regenerer les `satisfactionAccessToken` si un lien public satisfaction fuite.
 - Desactiver le debug en production.
-- Sauvegarder regulierement `config/` (incluant `satisfaction.db`).
+- Sauvegarder regulierement `config/` (incluant `satisfaction.db` et `live.db`).
 
 ## 🎨 Ressources front (aucun CDN)
 
@@ -238,7 +239,7 @@ npm run build:css
 
 Une campagne sans activite (envoi, pointage, reponse) depuis `retentionMonths` mois (12 par defaut, reglable dans Reglages) perd ses donnees nominatives :
 
-- pointages (`config/checkins/`) et historique d'envoi (`config/mailing/*.json`) supprimes ;
+- pointages (`config/live.db`, `config/checkins/`) et historique d'envoi (`config/mailing/*.json`) supprimes ;
 - questionnaires de satisfaction anonymises : email, nom et commande retires, tentatives d'envoi supprimees ; notes et commentaires conserves.
 
 La verification tourne au plus une fois par jour a l'ouverture de l'admin. Pour un hebergement avec cron :
@@ -260,7 +261,7 @@ Le script copie l'application dans un dossier temporaire, la lance sur `127.0.0.
 
 - Si le dashboard ne charge pas: verifier `clientId/clientSecret/orgSlug`.
 - Si le mailing echoue: verifier SMTP (hote, port, auth, TLS).
-- Si les check-ins ne se sauvegardent pas: verifier les droits sur `config/checkins/`.
+- Si les check-ins ne se sauvegardent pas: verifier les droits d'ecriture sur `config/` et `config/live.db`.
 
 ## 📄 Licence
 

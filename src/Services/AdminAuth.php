@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/SessionService.php';
 require_once __DIR__ . '/Storage.php';
+require_once __DIR__ . '/LiveStore.php';
 
 /**
  * Accès à l'administration : mot de passe haché, essais limités, jeton anti-CSRF.
@@ -15,8 +16,6 @@ class AdminAuth {
     const MAX_FAILURES = 10;
     const WINDOW = 900; // 15 minutes
 
-    private static $attemptsFile = __DIR__ . '/../../config/login_attempts.json';
-
     /** Réglages globaux, après hachage d'un éventuel mot de passe écrit en clair. */
     public static function loadSettings() {
         $settings = Storage::getGlobalSettings() ?: [];
@@ -24,6 +23,7 @@ class AdminAuth {
         if (is_string($plain) && $plain !== '') {
             $settings['adminPasswordHash'] = password_hash($plain, PASSWORD_DEFAULT);
             unset($settings['adminPassword']);
+            LiveStore::clearAttempts(); // le mot de passe vient d'être réinitialisé par FTP
             if (!Storage::saveGlobalSettings($settings)) {
                 error_log('HelloBoard : config/settings.json non modifiable, mot de passe admin laissé en clair.');
             }
@@ -107,48 +107,15 @@ class AdminAuth {
         $ip = hash('sha256', $_SERVER['REMOTE_ADDR'] ?? 'inconnue');
         // L'essai est compté avant la vérification : des requêtes simultanées
         // ne peuvent pas dépasser la limite.
-        $wait = self::countAttempt($ip);
+        $wait = LiveStore::countAttempt($ip, self::MAX_FAILURES, self::WINDOW);
         if ($wait > 0) {
             return 'Trop d\'essais. Réessayez dans ' . (int)ceil($wait / 60) . ' min.';
         }
         if (!is_string($password) || !password_verify($password, $settings['adminPasswordHash'])) {
             return 'Mot de passe incorrect';
         }
-        self::updateAttempts(function (array $all) use ($ip) { unset($all[$ip]); return $all; });
+        LiveStore::clearAttempts($ip);
         return null;
-    }
-
-    /** Enregistre un essai. Renvoie 0 s'il est permis, sinon le nombre de secondes à attendre. */
-    private static function countAttempt($ip) {
-        $wait = 0;
-        self::updateAttempts(function (array $all) use ($ip, &$wait) {
-            $now = time();
-            $entry = $all[$ip] ?? ['count' => 0, 'since' => $now];
-            if ($entry['count'] >= self::MAX_FAILURES) {
-                $wait = max(1, $entry['since'] + self::WINDOW - $now);
-                return $all;
-            }
-            $all[$ip] = ['count' => $entry['count'] + 1, 'since' => $entry['since']];
-            return $all;
-        });
-        return $wait;
-    }
-
-    private static function updateAttempts(callable $change) {
-        $fp = fopen(self::$attemptsFile, 'c+');
-        if (!$fp || !flock($fp, LOCK_EX)) {
-            throw new RuntimeException('config/login_attempts.json non modifiable : connexion refusée.');
-        }
-        $all = json_decode((string)stream_get_contents($fp), true) ?: [];
-        $limit = time() - self::WINDOW;
-        $all = array_filter($all, function ($e) use ($limit) { return ($e['since'] ?? 0) > $limit; });
-        $all = $change($all);
-        ftruncate($fp, 0);
-        rewind($fp);
-        fwrite($fp, json_encode($all, JSON_FORCE_OBJECT));
-        fflush($fp);
-        flock($fp, LOCK_UN);
-        fclose($fp);
     }
 
     /** Empreinte du mot de passe en vigueur : la changer ferme les sessions déjà ouvertes. */

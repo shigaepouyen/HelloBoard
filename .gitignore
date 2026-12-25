@@ -26,5 +26,6 @@ config/sessions/*
 config/checkins/
 config/mailing/
 config/login_attempts.json
+config/*.db-journal
 config/settings.json.*.tmp
 config/.last_purge

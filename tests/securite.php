@@ -91,6 +91,8 @@ check("l'accueil reste fermé", str_contains($b->get('index.php')[1], 'Espace Pr
 echo "Connexion\n";
 settings(['clientId' => 'x', 'clientSecret' => 'y', 'orgSlug' => 'o', 'adminPassword' => 'motdepasse-1']);
 campaign();
+mkdir("$tmp/config/checkins");
+file_put_contents("$tmp/config/checkins/essai.json", '{"7":1,"ancien":1}'); // pointages d'avant SQLite
 $b = new Browser;
 $b->get('admin.php');
 $s = settings();
@@ -120,6 +122,11 @@ check('avec le jeton, les réglages changent et le mot de passe reste', settings
 echo "Pointage à plusieurs\n";
 $phones = [new Browser, new Browser];
 foreach ($phones as $p) $p->login('motdepasse-1');
+$state = json_decode($phones[0]->get('admin.php?action=sync_checkins&campaign=essai')[1], true);
+check('les anciens pointages sont repris', $state == ['7' => 1, 'ancien' => 1]);
+$phones[0]->checkin(['7' => 0, 'ancien' => 0]);
+$state = json_decode($phones[1]->get('admin.php?action=sync_checkins&campaign=essai')[1], true);
+check('une fois retirés, ils ne reviennent pas', $state == []);
 $phones[0]->checkin(['101' => 1]);
 $phones[1]->checkin(['202' => 1]);
 $state = json_decode($phones[0]->get('admin.php?action=sync_checkins&campaign=essai')[1], true);
@@ -156,14 +163,28 @@ check('les autres sont déconnectés', !str_contains($phones[0]->get('admin.php'
 $b->get('admin.php');
 $b->post('admin.php?action=delete&campaign=essai', ['csrf' => $b->csrf]);
 check('avec le jeton, la suppression fonctionne', !campaignExists());
+$live = new PDO("sqlite:$tmp/config/live.db");
+check('les pointages partent avec la campagne', (int)$live->query('SELECT COUNT(*) FROM checkins')->fetchColumn() === 0 && !is_file("$tmp/config/checkins/essai.json"));
 
 echo "Essais limités\n";
-@unlink("$tmp/config/login_attempts.json");
+$live->exec('DELETE FROM login_attempts');
 $x = new Browser;
-for ($i = 0; $i < 10; $i++) $html = $x->post('admin.php', ['login' => 1, 'password' => "faux$i"])[1];
-check('les 10 premiers essais répondent « incorrect »', str_contains($html, 'Mot de passe incorrect'));
+$handles = [];
+for ($i = 0; $i < 30; $i++) {
+    $ch = curl_init("http://127.0.0.1:$port/admin.php");
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_POSTFIELDS => ['login' => 1, 'password' => "faux$i"]]);
+    curl_multi_add_handle($multi, $ch);
+    $handles[] = $ch;
+}
+do { curl_multi_exec($multi, $running); curl_multi_select($multi, 0.1); } while ($running);
+$tried = count(array_filter($handles, fn($ch) => str_contains(curl_multi_getcontent($ch), 'Mot de passe incorrect')));
+check("30 essais simultanés, 10 seulement sont vérifiés ($tried)", $tried === 10);
 [$code, $html] = $x->post('admin.php', ['login' => 1, 'password' => 'motdepasse-2']);
 check('le onzième est bloqué, même juste', $code === 200 && str_contains($html, 'Trop d'));
+
+settings(['adminPassword' => 'motdepasse-3'] + settings());
+[$code] = $x->login('motdepasse-3');
+check('redéfinir le mot de passe par FTP débloque', $code === 303);
 
 $log = file_get_contents("$tmp/server.log");
 check('aucune erreur PHP', !preg_match('/PHP (Warning|Fatal|Notice|Deprecated|Parse)/', $log));
