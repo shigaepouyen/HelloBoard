@@ -11,7 +11,9 @@ try {
     require_once $srcPath . 'Storage.php';
     require_once $srcPath . 'StatsEngine.php';
 
-    $globals = Storage::getGlobalSettings();
+    require_once $srcPath . 'AdminAuth.php';
+
+    $globals = AdminAuth::loadSettings();
     $campaignId = $_GET['campaign'] ?? null;
     $providedToken = $_GET['token'] ?? null;
 
@@ -22,7 +24,7 @@ try {
     
     $campaignConfig = json_decode(file_get_contents($configPath), true);
     
-    $isAdmin = isset($_SESSION['authenticated']) && $_SESSION['authenticated'] === true;
+    $isAdmin = AdminAuth::isAuthenticated($globals);
     $isValidToken = ($providedToken && $providedToken === ($campaignConfig['shareToken'] ?? ''));
 
     if (!$isAdmin && !$isValidToken) throw new Exception("Accès non autorisé.");

@@ -106,6 +106,8 @@ $title = htmlspecialchars($currentCamp['title']);
         }
     </style>
     <link rel="stylesheet" href="assets/css/tailwind.css">
+    <?= AdminAuth::headTags() ?>
+
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
 
@@ -120,6 +122,7 @@ $title = htmlspecialchars($currentCamp['title']);
                     <div class="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
                         <span id="checked-count">0</span> / <span id="total-count"><?= count($participants) ?></span> <?= $unit ?> présents
                     </div>
+                    <div id="pending-notice" class="text-[10px] text-orange-600 font-bold uppercase tracking-widest" role="status"></div>
                 </div>
             </div>
 
@@ -321,7 +324,6 @@ $title = htmlspecialchars($currentCamp['title']);
         let uncheckTimeout = null;
 
         async function toggleCheck(row, id) {
-            if (isSyncing) return;
             const isChecked = row.classList.contains('checked-in');
 
             if (isChecked) {
@@ -344,58 +346,68 @@ $title = htmlspecialchars($currentCamp['title']);
                 row.classList.add('checked-in');
             }
 
-            // Update Local
-            let state = JSON.parse(localStorage.getItem(storageKey) || '{}');
-            if (Array.isArray(state)) state = {}; // Safeguard against legacy array storage
+            pending[id] = row.classList.contains('checked-in') ? 1 : 0;
+            savePending();
+            updateStats();
+            await syncCheckins();
+        }
 
-            if (row.classList.contains('checked-in')) {
-                state[id] = 1;
-            } else {
-                delete state[id];
+        // Pointages faits ici et pas encore confirmés par le serveur. Gardés sur le
+        // téléphone : une coupure de réseau ou un rechargement ne les perd pas.
+        const pendingKey = storageKey + '_pending';
+        let pending = JSON.parse(localStorage.getItem(pendingKey) || '{}');
+        let syncAgain = false;
+
+        function savePending() {
+            localStorage.setItem(pendingKey, JSON.stringify(pending));
+            const count = Object.keys(pending).length;
+            const notice = document.getElementById('pending-notice');
+            notice.innerText = count ? `${count} pointage(s) en attente d'envoi` : '';
+        }
+
+        async function syncCheckins() {
+            if (isSyncing) { syncAgain = true; return; }
+            isSyncing = true;
+            const sent = { ...pending };
+            const url = `admin.php?action=sync_checkins&campaign=${encodeURIComponent(campaignSlug)}`;
+            try {
+                let serverState;
+                if (Object.keys(sent).length) {
+                    const res = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ changes: sent })
+                    });
+                    const answer = await res.json();
+                    if (!answer.success) throw new Error(answer.error);
+                    serverState = answer.checkins;
+                    // Une ligne retouchée pendant l'envoi reste en attente
+                    for (const id in sent) if (pending[id] === sent[id]) delete pending[id];
+                } else {
+                    serverState = await (await fetch(url)).json();
+                }
+                showCheckins(serverState);
+            } catch (e) {
+                console.error("Synchronisation impossible, nouvel essai dans 10 secondes", e);
+            }
+            savePending();
+            isSyncing = false;
+            if (syncAgain) { syncAgain = false; await syncCheckins(); }
+        }
+
+        // Affiche l'état du serveur, complété par les pointages en attente
+        function showCheckins(serverState) {
+            const state = { ...serverState };
+            for (const id in pending) {
+                if (pending[id]) state[id] = 1; else delete state[id];
             }
             localStorage.setItem(storageKey, JSON.stringify(state));
+            document.querySelectorAll('#list-body tr').forEach(row => {
+                const present = !!state[row.getAttribute('data-check-id')];
+                row.classList.toggle('checked-in', present);
+                if (!present) row.classList.remove('uncheck-mode');
+            });
             updateStats();
-
-            // Push to Server
-            await pushCheckins(state);
-        }
-
-        async function pushCheckins(state) {
-            try {
-                await fetch(`admin.php?action=sync_checkins&campaign=${campaignSlug}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(state)
-                });
-            } catch (e) {
-                console.error("Failed to sync with server", e);
-            }
-        }
-
-        async function fetchCheckins() {
-            if (isSyncing) return;
-            try {
-                const res = await fetch(`admin.php?action=sync_checkins&campaign=${campaignSlug}`);
-                let serverState = await res.json();
-                if (Array.isArray(serverState)) serverState = {}; // Safeguard
-
-                // Merge with local (Server is master for sync)
-                localStorage.setItem(storageKey, JSON.stringify(serverState));
-
-                // Update UI
-                document.querySelectorAll('#list-body tr').forEach(row => {
-                    const id = row.getAttribute('data-check-id');
-                    if (serverState[id]) {
-                        row.classList.add('checked-in');
-                    } else {
-                        row.classList.remove('checked-in');
-                        row.classList.remove('uncheck-mode');
-                    }
-                });
-                updateStats();
-            } catch (e) {
-                console.error("Failed to fetch from server", e);
-            }
         }
 
         function updateStats() {
@@ -408,18 +420,15 @@ $title = htmlspecialchars($currentCamp['title']);
             // First load from local for instant feedback
             let localState = JSON.parse(localStorage.getItem(storageKey) || '{}');
             if (Array.isArray(localState)) localState = {}; // Safeguard
-
-            document.querySelectorAll('#list-body tr').forEach(row => {
-                const id = row.getAttribute('data-check-id');
-                if (localState[id]) row.classList.add('checked-in');
-            });
-            updateStats();
+            showCheckins(localState);
+            savePending();
 
             // Then sync with server
-            await fetchCheckins();
+            await syncCheckins();
 
             // Periodically sync (every 10 seconds)
-            setInterval(fetchCheckins, 10000);
+            setInterval(syncCheckins, 10000);
+            window.addEventListener('online', syncCheckins);
         };
     </script>
 

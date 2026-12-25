@@ -141,6 +141,8 @@
         }
     </style>
     <link rel="stylesheet" href="assets/css/tailwind.css">
+    <?= AdminAuth::headTags() ?>
+
 </head>
 <body class="pb-32">
     <nav class="p-4 md:p-6 bg-white border-b border-slate-100 sticky top-0 z-50 flex justify-between items-center shadow-sm">
@@ -462,9 +464,9 @@
                                             <button onclick="toggleDetails('<?= $r['token'] ?>')" class="w-10 h-10 flex items-center justify-center bg-blue-50 text-blue-400 rounded-xl hover:bg-blue-600 hover:text-white transition shadow-sm" title="Détails des réponses">
                                                 <i class="fa-solid fa-info text-xs"></i>
                                             </button>
-                                            <a href="admin.php?action=satisfaction_global&delete=<?= $r['token'] ?><?= $filterSlug ? '&campaign_filter='.$filterSlug : '' ?>" onclick="return confirm('Supprimer cette participation ?')" class="w-10 h-10 flex items-center justify-center bg-red-50 text-red-300 rounded-xl hover:bg-red-500 hover:text-white transition shadow-sm">
+                                            <button type="button" onclick="postAdmin(this.dataset.url, 'Supprimer cette participation ?')" data-url="admin.php?action=satisfaction_global&delete=<?= $r['token'] ?><?= $filterSlug ? '&campaign_filter='.$filterSlug : '' ?>" class="w-10 h-10 flex items-center justify-center bg-red-50 text-red-300 rounded-xl hover:bg-red-500 hover:text-white transition shadow-sm">
                                                 <i class="fa-solid fa-trash-can text-xs"></i>
-                                            </a>
+                                            </button>
                                         </div>
                                     </div>
                                     <p class="text-[9px] text-slate-300 font-black uppercase mt-2"><?= date('d/m/Y à H:i', strtotime($r['submitted_at'])) ?></p>

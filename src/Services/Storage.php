@@ -11,7 +11,16 @@ class Storage {
     public static function saveGlobalSettings($settings) {
         $dir = dirname(self::$configPath);
         if (!is_dir($dir)) mkdir($dir, 0755, true);
-        return file_put_contents(self::$configPath, json_encode($settings, JSON_PRETTY_PRINT));
+        // Écriture à côté puis remplacement : jamais de réglages à moitié écrits
+        $json = json_encode($settings, JSON_PRETTY_PRINT);
+        if ($json === false) return false;
+        $tmp = self::$configPath . '.' . bin2hex(random_bytes(4)) . '.tmp';
+        if (@file_put_contents($tmp, $json) === false) return false;
+        $mode = @fileperms(self::$configPath);
+        if ($mode) @chmod($tmp, $mode & 0777);
+        if (@rename($tmp, self::$configPath)) return true;
+        @unlink($tmp);
+        return false;
     }
 
     public static function getGlobalSettings() {
@@ -22,7 +31,7 @@ class Storage {
 
     public static function saveCampaign($slug, $data) {
         if (!is_dir(self::$campaignsPath)) mkdir(self::$campaignsPath, 0755, true);
-        $filename = self::$campaignsPath . $slug . '.json';
+        $filename = self::$campaignsPath . basename($slug) . '.json';
         return file_put_contents($filename, json_encode($data, JSON_PRETTY_PRINT));
     }
 
@@ -69,19 +78,28 @@ class Storage {
         return false;
     }
 
-    public static function saveCheckins($slug, $checkins) {
+    /**
+     * Applique des pointages {id: 1 = présent, 0 = retiré} à la liste enregistrée et renvoie
+     * la liste à jour. Lecture et écriture sous le même verrou : deux téléphones qui
+     * pointent au même moment ne s'effacent pas.
+     */
+    public static function applyCheckins($slug, array $changes) {
         if (!is_dir(self::$checkinsPath)) mkdir(self::$checkinsPath, 0755, true);
-        $filename = self::$checkinsPath . basename($slug) . '.json';
-        // Use a temporary file and rename for atomicity, or flock.
-        // Flock is safer for concurrent reads on the same file.
-        $fp = fopen($filename, "c");
-        if (flock($fp, LOCK_EX)) {
-            ftruncate($fp, 0);
-            fwrite($fp, json_encode($checkins, JSON_PRETTY_PRINT));
-            fflush($fp);
-            flock($fp, LOCK_UN);
+        $fp = fopen(self::$checkinsPath . basename($slug) . '.json', 'c+');
+        if (!$fp || !flock($fp, LOCK_EX)) throw new RuntimeException('Pointages non enregistrables.');
+
+        $checkins = json_decode((string)stream_get_contents($fp), true) ?: [];
+        foreach ($changes as $id => $present) {
+            if ($present) $checkins[$id] = 1;
+            else unset($checkins[$id]);
         }
+        ftruncate($fp, 0);
+        rewind($fp);
+        fwrite($fp, json_encode($checkins, JSON_PRETTY_PRINT | JSON_FORCE_OBJECT));
+        fflush($fp);
+        flock($fp, LOCK_UN);
         fclose($fp);
+        return $checkins;
     }
 
     public static function getCheckins($slug) {

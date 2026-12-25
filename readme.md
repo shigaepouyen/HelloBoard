@@ -45,7 +45,7 @@ Le projet privilegie la simplicite:
 ### 📝 2) Guestlist / emargement
 
 - Pointage en temps reel.
-- Synchronisation entre plusieurs postes.
+- Synchronisation entre plusieurs postes : chacun n'envoie que ses propres pointages, et les garde en attente si le reseau coupe.
 - Export CSV.
 - Impression optimisee.
 
@@ -178,9 +178,21 @@ Champs principaux:
 
 - HelloAsso: `clientId`, `clientSecret`, `orgSlug`
 - SMTP: `smtpHost`, `smtpPort`, `smtpUser`, `smtpPass`, `smtpFromName`
-- Admin: `adminPassword`
+- Admin: `adminPassword` (voir ci-dessous)
 - IA: `mistralApiKey` (optionnel)
 - Interface: `customLogo`, `debugMode`
+
+### 🔑 Mot de passe admin
+
+Sans mot de passe, l'administration reste fermee. Pour le definir (premiere installation) ou le reinitialiser (mot de passe perdu), ajouter dans `config/settings.json` :
+
+```json
+"adminPassword": "votre mot de passe",
+```
+
+A la premiere visite, HelloBoard remplace cette ligne par une empreinte (`adminPasswordHash`) : le mot de passe n'est plus lisible dans le fichier. Il se change ensuite dans Reglages, ce qui deconnecte les autres appareils.
+
+Au-dela de 10 essais rates en 15 minutes depuis une meme adresse, la connexion est bloquee jusqu'a la fin des 15 minutes. Pour debloquer tout de suite : supprimer `config/login_attempts.json`.
 
 Configuration par campagne:
 
@@ -202,6 +214,7 @@ Configuration par campagne:
 - Ne jamais versionner `config/settings.json`.
 - Conserver la protection du dossier `config/`.
 - Definir un mot de passe admin robuste.
+- Toute action de l'admin qui modifie des donnees passe par un POST avec jeton anti-CSRF (`AdminAuth`), jamais par un lien.
 - Regenerer les `shareToken` si un lien public fuite.
 - Regenerer les `satisfactionAccessToken` si un lien public satisfaction fuite.
 - Desactiver le debug en production.
@@ -234,6 +247,14 @@ La verification tourne au plus une fois par jour a l'ouverture de l'admin. Pour 
 php scripts/purge.php            # simulation
 php scripts/purge.php --apply    # purge reelle
 ```
+
+## 🧪 Tests
+
+```bash
+php tests/securite.php
+```
+
+Le script copie l'application dans un dossier temporaire, la lance sur `127.0.0.1` et verifie la connexion, le jeton anti-CSRF et le pointage a plusieurs. Il ne touche pas a `config/`.
 
 ## 🛠️ Depannage
 
