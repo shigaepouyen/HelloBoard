@@ -29,6 +29,8 @@
         .step-line.done { background: #10b981; }
     </style>
     <link rel="stylesheet" href="assets/css/tailwind.css">
+    <?= AdminAuth::headTags() ?>
+
 </head>
 <body class="pb-32">
     <div id="notifications-container"></div>

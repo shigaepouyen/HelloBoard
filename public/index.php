@@ -1,13 +1,13 @@
 <?php
 require_once __DIR__ . '/../src/Services/SessionService.php';
 require_once __DIR__ . '/../src/Services/Storage.php';
+require_once __DIR__ . '/../src/Services/AdminAuth.php';
 
 SessionService::start();
 
 // --- CONFIGURATION ---
-$globals = Storage::getGlobalSettings();
-$adminPassword = $globals['adminPassword'] ?? null;
-$isAdmin = isset($_SESSION['authenticated']) && $_SESSION['authenticated'] === true;
+$globals = AdminAuth::loadSettings();
+$isAdmin = AdminAuth::isAuthenticated($globals);
 
 // --- FONCTIONS UTILITAIRES ---
 function getCleanUrl($campaignSlug = null, $token = null) {
@@ -34,17 +34,11 @@ if (isset($_GET['logout'])) {
 // --- GESTION LOGIN ADMIN ---
 $loginError = null;
 if (isset($_POST['login'])) {
-    if ($_POST['password'] === $adminPassword) {
-        if (isset($_POST['remember'])) {
-            SessionService::destroy();
-            SessionService::start(true);
-        }
-        $_SESSION['authenticated'] = true;
+    $loginError = AdminAuth::login($globals, $_POST['password'] ?? '', isset($_POST['remember']));
+    if ($loginError === null) {
         // On redirige pour nettoyer le POST
         header("Location: index.php" . (isset($_GET['campaign']) ? "?campaign=".urlencode($_GET['campaign']) : "")); 
         exit;
-    } else {
-        $loginError = "Mot de passe incorrect";
     }
 }
 

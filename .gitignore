@@ -18,3 +18,13 @@ Thumbs.db
 vendor/
 #Outils de build (Tailwind)
 node_modules/
+
+
+#Données écrites par l'application
+config/sessions/*
+!config/sessions/.htaccess
+config/checkins/
+config/mailing/
+config/login_attempts.json
+config/settings.json.*.tmp
+config/.last_purge

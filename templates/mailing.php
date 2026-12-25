@@ -24,6 +24,8 @@
         .step-line.done { background: #10b981; }
     </style>
     <link rel="stylesheet" href="assets/css/tailwind.css">
+    <?= AdminAuth::headTags() ?>
+
 </head>
 <body class="pb-32">
     <div id="notifications-container"></div>
@@ -81,7 +83,7 @@
                                     <div class="flex items-center gap-2 bg-slate-100 px-3 py-2 rounded-xl text-[10px] font-bold text-slate-600">
                                         <i class="fa-solid fa-file-alt"></i>
                                         <span><?= htmlspecialchars($file['name']) ?> (<?= round($file['size']/1024, 1) ?> KB)</span>
-                                        <a href="admin.php?action=delete_attachment&campaign=<?= $slug ?>&file=<?= urlencode($file['name']) ?>" class="text-slate-300 hover:text-red-500 transition ml-2"><i class="fa-solid fa-times-circle"></i></a>
+                                        <button type="button" onclick="postAdmin(this.dataset.url)" data-url="admin.php?action=delete_attachment&campaign=<?= $slug ?>&file=<?= urlencode($file['name']) ?>" class="text-slate-300 hover:text-red-500 transition ml-2" title="Supprimer"><i class="fa-solid fa-times-circle"></i></button>
                                     </div>
                                 <?php endforeach; ?>
                             </div>

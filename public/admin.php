@@ -2,6 +2,7 @@
 $srcPath = __DIR__ . '/../src/Services/';
 require_once $srcPath . 'SessionService.php';
 require_once $srcPath . 'Storage.php';
+require_once $srcPath . 'AdminAuth.php';
 
 SessionService::start();
 require_once $srcPath . 'HelloAssoClient.php';
@@ -10,28 +11,46 @@ require_once $srcPath . 'AiService.php';
 require_once $srcPath . 'TerminologyService.php';
 require_once $srcPath . 'RetentionService.php';
 
-$globals = Storage::getGlobalSettings();
-$adminPassword = $globals['adminPassword'] ?? null;
+$globals = AdminAuth::loadSettings();
 
 // --- 1. GESTION AUTHENTIFICATION ---
 if (isset($_GET['logout'])) { SessionService::destroy(); header('Location: index.php'); exit; }
 if (isset($_POST['login'])) {
-    if ($_POST['password'] === $adminPassword) {
-        if (isset($_POST['remember'])) {
-            SessionService::destroy();
-            SessionService::start(true);
-        }
-        $_SESSION['authenticated'] = true;
-    } else {
-        $loginError = "Mot de passe incorrect";
+    $loginError = AdminAuth::login($globals, $_POST['password'] ?? '', isset($_POST['remember']));
+    if ($loginError === null) {
+        // On redirige pour nettoyer le POST, sans perdre la page demandée
+        $query = $_SERVER['QUERY_STRING'] ?? '';
+        header('Location: admin.php' . ($query !== '' ? '?' . $query : ''), true, 303);
+        exit;
     }
 }
 
-if ($adminPassword && !isset($_SESSION['authenticated'])) {
+if (!AdminAuth::isAuthenticated($globals)) {
+    if (!AdminAuth::hasPassword($globals)) {
+        http_response_code(503);
+        require __DIR__ . '/../templates/no_password.php';
+        exit;
+    }
     ?>
-    <!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>Admin</title><style>@import url('assets/fonts/plus-jakarta-sans.css');body{font-family:'Plus Jakarta Sans',sans-serif;background:#0f172a;}</style><link rel="stylesheet" href="assets/css/tailwind.css"></head><body class="min-h-screen flex items-center justify-center p-6"><div class="w-full max-w-md bg-white rounded-[3rem] p-10 text-center"><div class="w-20 h-20 mx-auto mb-8 flex items-center justify-center"><img src="<?= $globals['customLogo'] ?? 'assets/img/logo.svg' ?>" alt="HelloBoard" class="max-w-full max-h-20 object-contain"></div><h2 class="text-3xl font-black mb-10 italic uppercase">Console Admin</h2><form method="POST" class="space-y-4"><input type="password" name="password" class="w-full bg-slate-50 border-2 border-transparent focus:border-blue-600 rounded-[1.5rem] p-5 text-2xl text-center outline-none" placeholder="••••••" required autofocus><div class="flex items-center justify-center gap-2 py-2"><input type="checkbox" name="remember" id="remember" class="w-4 h-4 accent-blue-600 cursor-pointer"><label for="remember" class="text-[10px] font-black uppercase text-slate-400 cursor-pointer select-none">Se souvenir de moi (30 jours)</label></div><button type="submit" name="login" class="w-full bg-blue-600 text-white py-5 rounded-[2rem] font-black uppercase text-xs">Accéder</button></form><?php if(isset($loginError)): ?><p class="text-red-500 font-bold mt-4"><?= $loginError ?></p><?php endif; ?></div></body></html>
+    <!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>Admin</title><style>@import url('assets/fonts/plus-jakarta-sans.css');body{font-family:'Plus Jakarta Sans',sans-serif;background:#0f172a;}</style><link rel="stylesheet" href="assets/css/tailwind.css"></head><body class="min-h-screen flex items-center justify-center p-6"><div class="w-full max-w-md bg-white rounded-[3rem] p-10 text-center"><div class="w-20 h-20 mx-auto mb-8 flex items-center justify-center"><img src="<?= $globals['customLogo'] ?? 'assets/img/logo.svg' ?>" alt="HelloBoard" class="max-w-full max-h-20 object-contain"></div><h2 class="text-3xl font-black mb-10 italic uppercase">Console Admin</h2><form method="POST" class="space-y-4"><input type="password" name="password" class="w-full bg-slate-50 border-2 border-transparent focus:border-blue-600 rounded-[1.5rem] p-5 text-2xl text-center outline-none" placeholder="••••••" required autofocus><div class="flex items-center justify-center gap-2 py-2"><input type="checkbox" name="remember" id="remember" class="w-4 h-4 accent-blue-600 cursor-pointer"><label for="remember" class="text-[10px] font-black uppercase text-slate-400 cursor-pointer select-none">Se souvenir de moi (30 jours)</label></div><button type="submit" name="login" class="w-full bg-blue-600 text-white py-5 rounded-[2rem] font-black uppercase text-xs">Accéder</button></form><?php if(isset($loginError)): ?><p class="text-red-500 font-bold mt-4"><?= htmlspecialchars($loginError) ?></p><?php endif; ?></div></body></html>
     <?php exit;
 }
+
+// Toute modification passe par un POST accompagné du jeton de la session :
+// un lien piégé ouvert pendant que l'admin est connecté ne déclenche rien.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !AdminAuth::isValidPost()) {
+    http_response_code(403);
+    $message = 'Page expirée ou fichier trop lourd. Rechargez la page et réessayez.';
+    if (isset($_SERVER['HTTP_X_CSRF_TOKEN'])) {
+        header('Content-Type: application/json');
+        echo json_encode(['success' => false, 'error' => $message]);
+    } else {
+        header('Content-Type: text/plain; charset=utf-8');
+        echo $message;
+    }
+    exit;
+}
+$isPost = $_SERVER['REQUEST_METHOD'] === 'POST'; // le jeton vient d'être vérifié
 
 $action = $_GET['action'] ?? 'list';
 RetentionService::runDaily($globals);
@@ -85,7 +104,7 @@ if (isset($_POST['save_settings'])) {
         'smtpPass' => trim($_POST['smtpPass'] ?? ''),
         'smtpFromName' => trim($_POST['smtpFromName'] ?? ''),
         'mistralApiKey' => trim($_POST['mistralApiKey'] ?? ''),
-        'adminPassword' => $adminPassword,
+        'adminPasswordHash' => $globals['adminPasswordHash'],
         'debugMode' => isset($_POST['debugMode']),
         'retentionMonths' => max(1, (int)($_POST['retentionMonths'] ?? RetentionService::DEFAULT_MONTHS)),
         'customLogo' => $globals['customLogo'] ?? null
@@ -100,6 +119,18 @@ if (isset($_POST['save_settings'])) {
     header('Location: admin.php?action=settings&saved=1'); exit;
 }
 
+// Changement du mot de passe admin
+if (isset($_POST['change_password'])) {
+    $passwordError = AdminAuth::changePassword(
+        $globals,
+        $_POST['currentPassword'] ?? '',
+        $_POST['newPassword'] ?? '',
+        $_POST['confirmPassword'] ?? ''
+    );
+    if ($passwordError === null) { header('Location: admin.php?action=settings&saved=1'); exit; }
+    $action = 'settings';
+}
+
 // Scan des campagnes
 $scanResults = null;
 if (isset($_POST['run_scan'])) {
@@ -108,7 +139,7 @@ if (isset($_POST['run_scan'])) {
 }
 
 // Toggle Archive
-if ($action === 'toggle_archive' && isset($_GET['campaign'])) {
+if ($isPost && $action === 'toggle_archive' && isset($_GET['campaign'])) {
     $slug = $_GET['campaign'];
     $campaigns = Storage::listCampaigns();
     foreach($campaigns as $conf) {
@@ -122,13 +153,13 @@ if ($action === 'toggle_archive' && isset($_GET['campaign'])) {
 }
 
 // Delete
-if ($action === 'delete' && isset($_GET['campaign'])) {
+if ($isPost && $action === 'delete' && isset($_GET['campaign'])) {
     Storage::deleteCampaign($_GET['campaign']);
     header('Location: admin.php'); exit;
 }
 
 // Clear logs
-if ($action === 'clear_log') {
+if ($isPost && $action === 'clear_log') {
     $type = $_GET['type'] ?? 'helloasso';
     $files = [
         'ai' => 'debug_ai.log',
@@ -208,7 +239,7 @@ if (isset($_POST['save_mailing_draft'])) {
 }
 
 // Delete Mailing Attachment
-if ($action === 'delete_attachment' && isset($_GET['campaign']) && isset($_GET['file'])) {
+if ($isPost && $action === 'delete_attachment' && isset($_GET['campaign']) && isset($_GET['file'])) {
     Storage::deleteMailingAttachment($_GET['campaign'], $_GET['file']);
     header('Location: admin.php?action=mailing&campaign=' . $_GET['campaign']);
     exit;
@@ -311,7 +342,7 @@ if ($action === 'satisfaction_global') {
     $filterSlug = $_GET['campaign_filter'] ?? null;
     if (empty($filterSlug)) $filterSlug = null;
 
-    if (isset($_GET['delete'])) {
+    if ($isPost && isset($_GET['delete'])) {
         $satService->deleteParticipation($_GET['delete']);
         header('Location: admin.php?action=satisfaction_global' . ($filterSlug ? '&campaign_filter='.$filterSlug : ''));
         exit;
@@ -661,13 +692,16 @@ if ($action === 'sync_checkins' && isset($_GET['campaign'])) {
     header('Content-Type: application/json');
     $slug = $_GET['campaign'];
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-        $checkins = json_decode(file_get_contents('php://input'), true);
-        if ($checkins !== null) {
-            Storage::saveCheckins($slug, $checkins);
-            echo json_encode(['success' => true]);
-        } else {
+        // Le téléphone envoie seulement les pointages qu'il vient de faire, {id: 1 ou 0}.
+        // Ils sont ajoutés à ceux des autres téléphones, jamais mis à leur place.
+        $changes = json_decode(file_get_contents('php://input'), true)['changes'] ?? null;
+        if (!is_array($changes) || !Storage::getCampaign($slug)) {
+            http_response_code(400);
             echo json_encode(['success' => false, 'error' => 'Invalid data']);
+            exit;
         }
+        $checkins = Storage::applyCheckins($slug, $changes);
+        echo json_encode(['success' => true, 'checkins' => $checkins ?: new stdClass()], JSON_FORCE_OBJECT);
     } else {
         $checkins = Storage::getCheckins($slug);
         echo json_encode($checkins ?: new stdClass(), JSON_FORCE_OBJECT);
@@ -964,7 +998,7 @@ if (($action === 'export_csv' || $action === 'guestlist' || $action === 'mailing
         }
         if ($action === 'satisfaction') {
             $satService = new SatisfactionService();
-            if (isset($_GET['delete'])) {
+            if ($isPost && isset($_GET['delete'])) {
                 $satService->deleteParticipation($_GET['delete']);
                 header('Location: admin.php?action=satisfaction&campaign=' . $slug);
                 exit;
@@ -1028,6 +1062,8 @@ if (($action === 'export_csv' || $action === 'guestlist' || $action === 'mailing
         @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
     </style>
     <link rel="stylesheet" href="assets/css/tailwind.css">
+    <?= AdminAuth::headTags() ?>
+
 </head>
 <body class="pb-32">
 
@@ -1059,6 +1095,8 @@ if (($action === 'export_csv' || $action === 'guestlist' || $action === 'mailing
                     </div>
                     <div class="flex gap-3">
                         <form method="POST" class="inline">
+                            <?= AdminAuth::csrfField() ?>
+
                             <button type="submit" name="run_scan" class="bg-white border border-slate-200 text-slate-600 px-6 py-4 rounded-2xl font-black uppercase text-xs hover:bg-slate-50 transition shadow-sm">
                                 <i class="fa-solid fa-sync-alt mr-2"></i> Scanner HelloAsso
                             </button>
@@ -1097,7 +1135,7 @@ if (($action === 'export_csv' || $action === 'guestlist' || $action === 'mailing
                                 <div class="flex gap-2">
                                     <button onclick="copyToClipboard('<?= $shareUrl ?>', this)" class="w-10 h-10 md:w-12 md:h-12 flex items-center justify-center bg-slate-50 text-slate-400 rounded-xl hover:bg-slate-100 transition" title="Copier le lien public"><i class="fa-solid fa-link"></i></button>
                                     <a href="admin.php?action=export_csv&campaign=<?= $c['slug'] ?>" onclick="return btnDownloadLoading(this)" class="w-10 h-10 md:w-12 md:h-12 flex items-center justify-center bg-slate-50 text-slate-400 rounded-xl hover:bg-slate-100 transition" title="Export CSV"><i class="fa-solid fa-download"></i></a>
-                                    <a href="admin.php?action=toggle_archive&campaign=<?= $c['slug'] ?>" class="w-10 h-10 md:w-12 md:h-12 flex items-center justify-center bg-slate-50 text-slate-400 rounded-xl hover:bg-slate-100 transition" title="<?= $isArchived ? 'Restaurer' : 'Archiver' ?>"><i class="fa-solid <?= $isArchived ? 'fa-box-open' : 'fa-box-archive' ?>"></i></a>
+                                    <button type="button" onclick="postAdmin(this.dataset.url)" data-url="admin.php?action=toggle_archive&campaign=<?= $c['slug'] ?>" class="w-10 h-10 md:w-12 md:h-12 flex items-center justify-center bg-slate-50 text-slate-400 rounded-xl hover:bg-slate-100 transition" title="<?= $isArchived ? 'Restaurer' : 'Archiver' ?>"><i class="fa-solid <?= $isArchived ? 'fa-box-open' : 'fa-box-archive' ?>"></i></button>
                                     <button onclick="confirmDelete('<?= $c['slug'] ?>', '<?= htmlspecialchars(addslashes($c['title']), ENT_QUOTES) ?>')" class="w-10 h-10 md:w-12 md:h-12 flex items-center justify-center bg-red-50 text-red-300 rounded-xl hover:bg-red-500 hover:text-white transition" title="Supprimer"><i class="fa-solid fa-trash"></i></button>
                                 </div>
                                 <a href="admin.php?action=edit&campaign=<?= $c['slug'] ?>" class="bg-blue-600 text-white px-5 py-3 md:px-8 md:py-4 rounded-2xl text-[10px] md:text-xs font-black uppercase shadow-lg shadow-blue-100 transition transform active:scale-95">Réglages</a>
@@ -1123,6 +1161,8 @@ if (($action === 'export_csv' || $action === 'guestlist' || $action === 'mailing
 
                 <div class="admin-card p-6 md:p-10 mb-8">
                     <form method="POST" enctype="multipart/form-data">
+                        <?= AdminAuth::csrfField() ?>
+
                         <input type="hidden" name="save_settings" value="1">
                         <div class="space-y-8">
                             <div>
@@ -1206,7 +1246,7 @@ if (($action === 'export_csv' || $action === 'guestlist' || $action === 'mailing
                                             <div class="flex items-center gap-2 justify-end">
                                                 <span class="text-[9px] font-black text-slate-400 uppercase">HelloAsso :</span>
                                                 <a href="admin.php?action=dl_log&type=helloasso" class="bg-white border border-slate-200 text-slate-600 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase hover:bg-slate-50 transition">Télécharger</a>
-                                                <a href="admin.php?action=clear_log&type=helloasso" class="bg-red-50 text-red-500 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase hover:bg-red-500 hover:text-white transition">Effacer</a>
+                                                <button type="button" onclick="postAdmin(this.dataset.url)" data-url="admin.php?action=clear_log&type=helloasso" class="bg-red-50 text-red-500 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase hover:bg-red-500 hover:text-white transition">Effacer</button>
                                             </div>
                                         <?php endif; ?>
 
@@ -1217,7 +1257,7 @@ if (($action === 'export_csv' || $action === 'guestlist' || $action === 'mailing
                                             <div class="flex items-center gap-2 justify-end">
                                                 <span class="text-[9px] font-black text-slate-400 uppercase">Mistral AI :</span>
                                                 <a href="admin.php?action=dl_log&type=ai" class="bg-white border border-slate-200 text-slate-600 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase hover:bg-slate-50 transition">Télécharger</a>
-                                                <a href="admin.php?action=clear_log&type=ai" class="bg-red-50 text-red-500 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase hover:bg-red-500 hover:text-white transition">Effacer</a>
+                                                <button type="button" onclick="postAdmin(this.dataset.url)" data-url="admin.php?action=clear_log&type=ai" class="bg-red-50 text-red-500 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase hover:bg-red-500 hover:text-white transition">Effacer</button>
                                             </div>
                                         <?php endif; ?>
 
@@ -1228,7 +1268,7 @@ if (($action === 'export_csv' || $action === 'guestlist' || $action === 'mailing
                                             <div class="flex items-center gap-2 justify-end">
                                                 <span class="text-[9px] font-black text-slate-400 uppercase">Emails (SMTP) :</span>
                                                 <a href="admin.php?action=dl_log&type=mail" class="bg-white border border-slate-200 text-slate-600 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase hover:bg-slate-50 transition">Télécharger</a>
-                                                <a href="admin.php?action=clear_log&type=mail" class="bg-red-50 text-red-500 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase hover:bg-red-500 hover:text-white transition">Effacer</a>
+                                                <button type="button" onclick="postAdmin(this.dataset.url)" data-url="admin.php?action=clear_log&type=mail" class="bg-red-50 text-red-500 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase hover:bg-red-500 hover:text-white transition">Effacer</button>
                                             </div>
                                         <?php endif; ?>
                                     </div>
@@ -1241,6 +1281,23 @@ if (($action === 'export_csv' || $action === 'guestlist' || $action === 'mailing
                                 Mettre à jour la configuration
                             </button>
                         </div>
+                    </form>
+                </div>
+                <div class="admin-card p-6 md:p-10 mb-8">
+                    <form method="POST" action="admin.php?action=settings">
+                        <?= AdminAuth::csrfField() ?>
+
+                        <label class="text-[10px] font-black text-slate-400 uppercase block mb-3 tracking-widest italic">Mot de passe de l'administration</label>
+                        <?php if (!empty($passwordError)): ?>
+                            <p class="mb-4 p-4 bg-red-50 text-red-500 rounded-xl text-xs font-bold"><?= htmlspecialchars($passwordError) ?></p>
+                        <?php endif; ?>
+                        <div class="grid gap-4">
+                            <input type="password" name="currentPassword" placeholder="Mot de passe actuel" class="input-soft" required autocomplete="current-password">
+                            <input type="password" name="newPassword" placeholder="Nouveau mot de passe (<?= AdminAuth::MIN_LENGTH ?> caractères minimum)" minlength="<?= AdminAuth::MIN_LENGTH ?>" class="input-soft" required autocomplete="new-password">
+                            <input type="password" name="confirmPassword" placeholder="Nouveau mot de passe, une seconde fois" class="input-soft" required autocomplete="new-password">
+                            <button type="submit" name="change_password" value="1" class="w-full bg-slate-900 text-white py-5 rounded-[2rem] font-black uppercase text-xs tracking-widest shadow-xl hover:bg-blue-600 transition">Changer le mot de passe</button>
+                        </div>
+                        <p class="text-[10px] text-slate-400 font-bold mt-4">Les autres appareils connectés devront se reconnecter.</p>
                     </form>
                 </div>
                 <div class="text-center">
@@ -1358,7 +1415,7 @@ if (($action === 'export_csv' || $action === 'guestlist' || $action === 'mailing
 
     function confirmDelete(slug, title) {
         if(confirm(`Voulez-vous vraiment supprimer définitivement le board "${title}" ?\nCette action est irréversible.`)) {
-            window.location.href = `admin.php?action=delete&campaign=${slug}`;
+            postAdmin(`admin.php?action=delete&campaign=${encodeURIComponent(slug)}`);
         }
     }
 
