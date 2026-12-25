@@ -15,6 +15,8 @@ $server = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", '-t', "$tmp/public"],
     [['file', '/dev/null', 'r'], ['file', "$tmp/server.log", 'w'], ['file', "$tmp/server.log", 'a']], $pipes,
     null, ['PHP_CLI_SERVER_WORKERS' => '4'] + getenv());
 register_shutdown_function(function () use ($server, $tmp) {
+    // Les processus de travail survivent à l'arrêt du serveur : on les arrête d'abord
+    exec('pkill -P ' . proc_get_status($server)['pid']);
     proc_terminate($server);
     exec('rm -rf ' . escapeshellarg($tmp));
 });
